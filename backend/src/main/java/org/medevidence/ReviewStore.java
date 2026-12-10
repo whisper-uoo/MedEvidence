@@ -88,15 +88,19 @@ final class ReviewStore {
     }
 
     boolean start(String id) {
-        try (var db = connection(); var sql = db.prepareStatement("""
-            UPDATE review_tasks SET state = 'RUNNING' WHERE id = ? AND state = 'QUEUED'
-              AND deadline > CURRENT_TIMESTAMP(6)
-            """)) {
-            sql.setString(1, id);
-            return sql.executeUpdate() == 1;
-        } catch (SQLException ex) {
-            throw dbError(ex);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try (var db = connection(); var sql = db.prepareStatement("""
+                UPDATE review_tasks SET state = 'RUNNING' WHERE id = ? AND state = 'QUEUED'
+                  AND deadline > CURRENT_TIMESTAMP(6)
+                """)) {
+                sql.setString(1, id);
+                return sql.executeUpdate() == 1;
+            } catch (SQLException ex) {
+                // MySQL rolls back the single autocommit statement on deadlock.
+                if (ex.getErrorCode() != 1213 || attempt == 2) throw dbError(ex);
+            }
         }
+        return false;
     }
 
     void finish(String id, String state, String result, String code, String message) {
@@ -124,7 +128,14 @@ final class ReviewStore {
         properties.setProperty("password", password);
         properties.setProperty("connectTimeout", "3000");
         properties.setProperty("socketTimeout", "5000");
-        return DriverManager.getConnection(url, properties);
+        var connection = DriverManager.getConnection(url, properties);
+        try {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            return connection;
+        } catch (SQLException ex) {
+            connection.close();
+            throw ex;
+        }
     }
 
     private void expire(Connection db) throws SQLException {
