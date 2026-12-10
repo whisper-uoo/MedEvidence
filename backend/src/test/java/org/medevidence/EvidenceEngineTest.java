@@ -69,6 +69,18 @@ class EvidenceEngineTest {
     }
 
     @Test
+    void synthesisUsesOriginalAbstractAndExcludesModelInterpretation() {
+        var source = new EvidenceEngine.Source("1", "Title", "Original reported result.");
+        var evidence = new EvidenceEngine.Evidence("1", "Method", "Reported result", "摘要未提供",
+            "Original reported result.", "Adults", "Objective", "Unverified interpretation");
+        var input = EvidenceEngine.synthesisEvidence(List.of(evidence), List.of(source)).get(0);
+        assertEquals(source.abstractText(), input.get("abstractText"));
+        assertEquals(evidence.finding(), input.get("finding"));
+        assertFalse(input.containsKey("interpretation"));
+        assertFalse(input.containsValue("Unverified interpretation"));
+    }
+
+    @Test
     void synthesisRequiresAllowedNonemptyCitations() throws Exception {
         assertEquals(List.of("1"), EvidenceEngine.points(
             json.readTree("[{\"text\":\"Test\",\"pmids\":[\"1\"]}]"), Set.of("1")).get(0).pmids());

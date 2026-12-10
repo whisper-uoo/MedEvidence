@@ -63,6 +63,9 @@ final class EvidenceEngine {
         JsonNode extracted = model.ask("""
             对每篇摘要独立提取证据。仅依据提供的摘要，使用中文描述研究对象、研究目的、研究方法、作者报告的发现、局限和模型解读。
             未报告的内容使用“摘要未提供”，相关性只能描述为相关性。将作者报告的发现与模型解释分列。
+            interpretation 仅说明证据的适用范围和无法判断之处，不补写机制、临床建议或摘要未给出的推断。
+            未随机分组的比较不得标为随机试验；未检出显著差异不得改写成“证明无影响”。
+            摘要提到行为学无差异而生理指标有差异时必须分别报告，禁止自行解释为代偿机制。
             每篇文献包含 quotes 原文片段数组。选择最支持主要发现的一个片段，用 quoteId 返回其从 0 开始的整数索引。
             不要返回 quote 文本。后端将按索引取得原文，禁止改写或组合原文。
             limitation 仅记录摘要明确报告的局限，否则填“摘要未提供”；推测的样本量或外推局限只可写入 interpretation。
@@ -72,16 +75,35 @@ final class EvidenceEngine {
         var evidence = validateEvidence(extracted, sources);
         JsonNode synthesis = model.ask("""
             只依据输入结构化证据撰写中文综述。每条陈述都列出支持它的输入 PMID，绝不能补写摘要未报告的事实。
-            明确区分观察关联与因果，比较结论时说明研究设计、对象或终点差异，仅在证据明确时描述冲突。
+            输入只包含提取字段和原摘要，请用原摘要复核每项提取，排除没有原文支持的解释。
+            明确区分观察关联与因果，未检出显著差异只表示本研究未检出，不能证明没有影响。
+            对研究对象、设计、环境和终点不同的结果，只描述差异与可比性限制，不能据此称为“证据冲突”。
+            禁止添加原摘要未明确报告的机制、代偿性变化、临床建议或因果断言。
+            limitations 区分“作者明确报告的局限”和“本综述的可比性或摘要信息不足”，不得冒称为作者报告。
+            conclusion 优先写明现有摘要可支持的有限结论，无法回答研究问题时直接说明证据不足。
             无法比较时留空。有结论时说明适用范围；证据不足时说明原因。使用纯文本，引用只放 pmids 字段。
-            {"findings":[{"text":"发现","pmids":["输入 PMID"]}],"agreement":[],"differences":[],"limitations":[],"conclusion":[]}
-            """, Map.of("question", question, "evidence", evidence));
+            所有章节均为相同结构的对象数组，每个对象必须同时包含 text 字符串与 pmids 字符串数组。
+            PMID 必须保持字符串类型，哪怕仅含数字。不要返回纯字符串数组或单个对象。无内容的章节用 []。
+            {"findings":[{"text":"发现","pmids":["输入 PMID"]}],
+             "agreement":[{"text":"可比研究的一致性","pmids":["输入 PMID"]}],
+             "differences":[{"text":"研究间差异与可比性","pmids":["输入 PMID"]}],
+             "limitations":[{"text":"信息缺失或适用范围","pmids":["输入 PMID"]}],
+             "conclusion":[{"text":"有限结论","pmids":["输入 PMID"]}]}
+            """, Map.of("question", question, "evidence", synthesisEvidence(evidence, sources)));
         var allowed = evidence.stream().map(Evidence::pmid).collect(Collectors.toSet());
         return new Review(evidence, points(synthesis.path("findings"), allowed),
             points(synthesis.path("differences"), allowed), points(synthesis.path("limitations"), allowed),
             articles.stream().filter(a -> a.abstractText() == null).map(Article::pmid).toList(),
             question, points(synthesis.path("agreement"), allowed), points(synthesis.path("conclusion"), allowed),
             List.copyOf(articles));
+    }
+
+    static List<Map<String, String>> synthesisEvidence(List<Evidence> evidence, List<Source> sources) {
+        var abstracts = sources.stream().collect(Collectors.toMap(Source::pmid, Source::abstractText));
+        return evidence.stream().map(item -> Map.of(
+            "pmid", item.pmid(), "population", item.population(), "objective", item.objective(),
+            "studyDesign", item.studyDesign(), "finding", item.finding(), "limitation", item.limitation(),
+            "quote", item.quote(), "abstractText", abstracts.get(item.pmid()))).toList();
     }
 
     static List<Evidence> validateEvidence(JsonNode rows, List<Source> sources) {
