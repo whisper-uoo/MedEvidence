@@ -52,7 +52,7 @@ final class ReviewStore {
     Submission submit(String fingerprint, String question, java.util.List<String> pmids) {
         String id = UUID.randomUUID().toString();
         try (var db = connection()) {
-            expire(db);
+            expire(db, "fingerprint", fingerprint);
             try (var sql = db.prepareStatement("""
                 INSERT INTO review_tasks (id, fingerprint, question, pmids, state, deadline)
                 VALUES (?, ?, ?, ?, 'QUEUED', TIMESTAMPADD(SECOND, 150, CURRENT_TIMESTAMP(6)))
@@ -78,7 +78,7 @@ final class ReviewStore {
 
     Task get(String id) {
         try (var db = connection()) {
-            expire(db);
+            expire(db, "id", id);
             Task task = find(db, "id", id);
             if (task == null) throw new SearchProblem(NOT_FOUND, "TASK_NOT_FOUND", "找不到该综述任务。");
             return task;
@@ -138,12 +138,13 @@ final class ReviewStore {
         }
     }
 
-    private void expire(Connection db) throws SQLException {
+    private void expire(Connection db, String column, String value) throws SQLException {
         try (var sql = db.prepareStatement("""
             UPDATE review_tasks SET state = 'TIMED_OUT', error_code = 'REVIEW_TIMEOUT',
                 message = '综述任务超过时限或服务已重启。', fingerprint = NULL
             WHERE state IN ('QUEUED', 'RUNNING') AND deadline <= CURRENT_TIMESTAMP(6)
-            """)) {
+            """ + " AND " + column + " = ?")) {
+            sql.setString(1, value);
             sql.executeUpdate();
         }
     }
