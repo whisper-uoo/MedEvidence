@@ -110,11 +110,12 @@ final class EvidenceEngine {
              "limitations":[{"text":"信息缺失或适用范围","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}],
              "conclusion":[{"text":"有限结论","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}]}
             """, Map.of("question", question, "evidence", synthesisEvidence(evidence, sources)));
-        var draft = new Review(evidence, groundedPoints(synthesis.path("findings"), sources),
-            groundedPoints(synthesis.path("differences"), sources), groundedPoints(synthesis.path("limitations"), sources),
+        var groundingWarnings = new ArrayList<String>();
+        var draft = new Review(evidence, reviewSection(synthesis, "findings", sources, groundingWarnings),
+            reviewSection(synthesis, "differences", sources, groundingWarnings), reviewSection(synthesis, "limitations", sources, groundingWarnings),
             articles.stream().filter(a -> a.abstractText() == null).map(Article::pmid).toList(),
-            question, groundedPoints(synthesis.path("agreement"), sources), groundedPoints(synthesis.path("conclusion"), sources),
-            List.copyOf(articles));
+            question, reviewSection(synthesis, "agreement", sources, groundingWarnings), reviewSection(synthesis, "conclusion", sources, groundingWarnings),
+            List.copyOf(articles), List.copyOf(groundingWarnings));
         var claims = auditClaims(draft);
         JsonNode checks = askReview(deadline, """
             你是严格的摘要证据核查器。对每条 claims 独立对照对应 PMID 的原摘要，逐条返回 supported 布尔值。
@@ -166,6 +167,24 @@ final class EvidenceEngine {
                 checkedText(row, "population", 600, allowed), checkedText(row, "objective", 600, allowed),
                 checkedText(row, "interpretation", 800, allowed)));
         }
+        return List.copyOf(result);
+    }
+
+    static List<Point> reviewSection(JsonNode synthesis, String section, List<Source> sources, List<String> warnings) {
+        JsonNode rows = synthesis.path(section);
+        if (!rows.isArray() || rows.size() > 12) throw schemaInvalid("section_structure");
+        var result = new ArrayList<Point>();
+        int removed = 0;
+        for (JsonNode row : rows) {
+            try {
+                var singleton = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode().add(row);
+                result.addAll(groundedPoints(singleton, sources));
+            } catch (SearchProblem invalid) {
+                if (!invalid.code.equals("AI_INVALID_RESPONSE")) throw invalid;
+                removed++;
+            }
+        }
+        if (removed > 0) warnings.add("章节 " + section + " 有 " + removed + " 条陈述缺少合法原文依据，已剔除。请核对摘要，结果可能不完整。");
         return List.copyOf(result);
     }
 
@@ -271,7 +290,7 @@ final class EvidenceEngine {
             filtered.put(entry.getKey(), List.copyOf(points));
         }
         long fields = rejected.stream().filter(id -> id.startsWith("e:")).count();
-        var warnings = new ArrayList<String>();
+        var warnings = new ArrayList<String>(draft.qualityWarnings());
         warnings.add("已执行模型摘要一致性复核；自动复核仍可能漏判，所有陈述须人工核查。");
         if (!rejected.isEmpty()) warnings.add("自动复核未通过：已隐藏 " + fields + " 个提取字段、剔除 "
             + (rejected.size() - fields) + " 条综述陈述。结果可能不完整，请核对原始摘要。");

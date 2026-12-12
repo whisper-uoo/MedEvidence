@@ -132,6 +132,17 @@ class EvidenceEngineTest {
     }
 
     @Test
+    void reviewDiscardsUnsupportedRowsWithoutPublishingThem() throws Exception {
+        var sources = List.of(new EvidenceEngine.Source("1", "Title", "Reported result."));
+        var synthesis = json.readTree("{\"findings\":[{\"text\":\"Unbacked claim\",\"pmids\":[\"1\"],\"supports\":[]},{\"text\":\"Reported result\",\"pmids\":[\"1\"],\"supports\":[{\"pmid\":\"1\",\"quoteId\":0}]}]}");
+        var warnings = new ArrayList<String>();
+        var kept = EvidenceEngine.reviewSection(synthesis, "findings", sources, warnings);
+        assertEquals(1, kept.size());
+        assertEquals("Reported result", kept.get(0).text());
+        assertTrue(warnings.get(0).contains("1 条"));
+    }
+
+    @Test
     void synthesisRequiresAllowedNonemptyCitations() throws Exception {
         assertEquals(List.of("1"), EvidenceEngine.points(
             json.readTree("[{\"text\":\"Test\",\"pmids\":[\"1\"]}]"), Set.of("1")).get(0).pmids());
