@@ -54,7 +54,7 @@ class ReviewTasksTest {
         when(store.submit(anyString(), anyString(), anyList())).thenReturn(new ReviewStore.Submission(task, true));
         when(store.start("job")).thenReturn(true);
         when(pubmed.fetch(List.of("1"))).thenReturn(List.of(article));
-        when(engine.review("Question", List.of(article)))
+        when(engine.review(eq("Question"), eq(List.of(article)), any(java.time.Duration.class)))
             .thenReturn(new EvidenceEngine.Review(List.of(), List.of(), List.of(), List.of(), List.of(), "Question", List.of(), List.of(), List.of()));
         var tasks = new ReviewTasks(store, pubmed, model, engine, new ObjectMapper());
         try {

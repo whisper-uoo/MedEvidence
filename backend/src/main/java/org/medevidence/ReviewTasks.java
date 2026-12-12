@@ -43,7 +43,7 @@ final class ReviewTasks {
         var task = submission.task();
         if (submission.created()) {
             try {
-                workers.execute(() -> execute(task.id(), normalized, ids));
+                workers.execute(() -> execute(task.id(), normalized, ids, task.createdAt()));
             } catch (RejectedExecutionException ex) {
                 store.finish(task.id(), "FAILED", null, "REVIEW_BUSY", "综述任务队列已满，请稍后重试。");
                 throw new SearchProblem(SERVICE_UNAVAILABLE, "REVIEW_BUSY", "综述任务队列已满，请稍后重试。");
@@ -52,14 +52,15 @@ final class ReviewTasks {
         return task;
     }
 
-    private void execute(String id, String question, List<String> ids) {
+    private void execute(String id, String question, List<String> ids, java.time.Instant createdAt) {
         try {
             if (!store.start(id)) return;
             var articles = pubmed.fetch(ids);
             if (articles.size() != ids.size()) {
                 throw new SearchProblem(UNPROCESSABLE_ENTITY, "SOURCE_MISSING", "PubMed 未返回所有选中的文献。");
             }
-            var review = engine.review(question, articles);
+            var expires = createdAt == null ? java.time.Instant.now().plusSeconds(140) : createdAt.plusSeconds(145);
+            var review = engine.review(question, articles, java.time.Duration.between(java.time.Instant.now(), expires));
             store.finish(id, "SUCCEEDED", json.writeValueAsString(review), null, null);
         } catch (SearchProblem ex) {
             fail(id, ex.status == GATEWAY_TIMEOUT ? "TIMED_OUT" : "FAILED", ex.code, ex.getMessage());
@@ -80,7 +81,7 @@ final class ReviewTasks {
     private String fingerprint(String question, List<String> ids) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256")
-                .digest(("evidence-v4\n" + question + "\n" + String.join(",", ids)).getBytes(StandardCharsets.UTF_8));
+                .digest(("evidence-v5\n" + question + "\n" + String.join(",", ids)).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(bytes);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);

@@ -62,6 +62,12 @@ final class ModelClient {
     }
 
     JsonNode ask(String instructions, Object input) {
+        return ask(instructions, input, timeout);
+    }
+
+    JsonNode ask(String instructions, Object input, Duration remainingBudget) {
+        Duration requestTimeout = timeout.compareTo(remainingBudget) <= 0 ? timeout : remainingBudget;
+        if (requestTimeout.toMillis() <= 0) throw timeout();
         if (!available()) {
             throw new SearchProblem(SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", "尚未配置模型服务。");
         }
@@ -80,11 +86,11 @@ final class ModelClient {
                 }
                 body.put("enable_thinking", Boolean.parseBoolean(enableThinking));
             }
-            var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
+            var request = HttpRequest.newBuilder(endpoint).timeout(requestTimeout)
                 .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
             pending = http.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-            var response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            var response = pending.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS);
             if (response.statusCode() != 200) {
                 var diagnostic = upstreamError(response);
                 LOG.warn("Model request failed: HTTP {}, code={}, request_id={}",

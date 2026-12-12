@@ -100,6 +100,38 @@ class EvidenceEngineTest {
     }
 
     @Test
+    void auditRemovesUnsupportedClaimsAndRequiresCompleteUniqueDecisions() throws Exception {
+        var evidence = new EvidenceEngine.Evidence("1", "Reported method", "Unsupported mechanism", "摘要未提供",
+            "Reported result.", "Adults", "Objective", "无法判断");
+        var draft = new EvidenceEngine.Review(List.of(evidence), List.of(new EvidenceEngine.Point("Unsupported conclusion", List.of("1"))),
+            List.of(), List.of(), List.of(), "Question", List.of(), List.of(), List.of());
+        var checks = json.createArrayNode();
+        for (var claim : EvidenceEngine.auditClaims(draft)) {
+            checks.addObject().put("id", claim.id()).put("supported", !claim.id().endsWith(":finding") && !claim.id().startsWith("p:"));
+        }
+        var audited = EvidenceEngine.applyAudit(draft, checks);
+        assertTrue(audited.findings().isEmpty());
+        assertEquals("自动核查未通过，请核对原始摘要", audited.evidence().get(0).finding());
+        assertEquals("Reported method", audited.evidence().get(0).studyDesign());
+        assertEquals(2, audited.qualityWarnings().size());
+        var missing = checks.deepCopy(); missing.remove(0);
+        assertThrows(SearchProblem.class, () -> EvidenceEngine.applyAudit(draft, missing));
+        var duplicate = checks.deepCopy(); duplicate.set(0, duplicate.get(1));
+        assertThrows(SearchProblem.class, () -> EvidenceEngine.applyAudit(draft, duplicate));
+        var unknown = checks.deepCopy(); ((com.fasterxml.jackson.databind.node.ObjectNode) unknown.get(0)).put("id", "unknown");
+        assertThrows(SearchProblem.class, () -> EvidenceEngine.applyAudit(draft, unknown));
+    }
+
+    @Test
+    void permitsDistinctSupportingSentencesFromOneSource() throws Exception {
+        var sources = List.of(new EvidenceEngine.Source("1", "Title", "One result. Another result."));
+        var row = json.readTree("[{\"text\":\"Combined result\",\"pmids\":[\"1\"],\"supports\":[{\"pmid\":\"1\",\"quoteId\":0},{\"pmid\":\"1\",\"quoteId\":1}]}]");
+        assertEquals(2, EvidenceEngine.groundedPoints(row, sources).get(0).supportingQuotes().size());
+        var repeated = row.deepCopy(); ((com.fasterxml.jackson.databind.node.ObjectNode) repeated.get(0).path("supports").get(1)).put("quoteId",0);
+        assertThrows(SearchProblem.class, () -> EvidenceEngine.groundedPoints(repeated, sources));
+    }
+
+    @Test
     void synthesisRequiresAllowedNonemptyCitations() throws Exception {
         assertEquals(List.of("1"), EvidenceEngine.points(
             json.readTree("[{\"text\":\"Test\",\"pmids\":[\"1\"]}]"), Set.of("1")).get(0).pmids());

@@ -752,6 +752,7 @@ function renderReview(review, topic) {
   const references = new Map((review.references ?? []).map(article => [article.pmid, article]));
   const evidenceIds = new Set(evidence.map(item => item.pmid));
   target.append(element('h2', review.question ?? topic, 'review-topic'));
+  for (const warning of review.qualityWarnings ?? []) target.append(element('p', warning, 'note'));
   const outline = element('nav', '', 'review-outline');
   outline.setAttribute('aria-label', '证据综述章节');
   outline.append(inReviewLink('证据对比', 'review-comparison'));
@@ -979,6 +980,7 @@ byId('export-review').onclick = () => {
   const output = ['# MedEvidence 证据综述', '',
     '> AI 生成 · 待人工核查。请逐条核对 PubMed 摘要。仅用于医学研究信息辅助，不用于个体诊疗。', '',
     '## 研究问题', '', markdownText(currentReview.question ?? question)];
+  for (const warning of currentReview.qualityWarnings ?? []) output.push('', '> ' + markdownText(warning));
   for (const [label, key] of reviewSections) {
     output.push('', '## ' + label, '');
     const points = currentReview[key] ?? [];

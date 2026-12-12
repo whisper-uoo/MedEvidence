@@ -13,6 +13,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelOutputTest {
     @Test
+    void expiredTaskBudgetStopsBeforeAnyRequest() {
+        var model = new ModelClient(new ObjectMapper(), "http://127.0.0.1:1/v1", "test-fixture", "fixture", Duration.ofSeconds(25));
+        assertEquals("AI_TIMEOUT", assertThrows(SearchProblem.class,
+            () -> model.ask("Test", Map.of(), Duration.ZERO)).code);
+    }
+
+    @Test
     void rejectsMalformedAndAmbiguousJsonAcrossTheHttpBoundary() throws Exception {
         var mapper = new ObjectMapper();
         var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
