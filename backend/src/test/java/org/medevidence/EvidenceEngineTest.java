@@ -81,6 +81,25 @@ class EvidenceEngineTest {
     }
 
     @Test
+    void synthesisRequiresExactSourceSupportForEveryCitation() throws Exception {
+        var sources = List.of(new EvidenceEngine.Source("1", "Title", "First result. Second result."));
+        String row = "[{\"text\":\"Result\",\"pmids\":[\"1\"],\"supports\":[{\"pmid\":\"1\",\"quoteId\":1}]}]";
+        assertEquals("Second result.", EvidenceEngine.groundedPoints(json.readTree(row), sources)
+            .get(0).supportingQuotes().get(0).quote());
+        for (String invalid : List.of(row.replace(":1}", ":99}"), row.replace("\"pmid\":\"1\"", "\"pmid\":\"9\""),
+                row.replace("[{\"pmid\":\"1\",\"quoteId\":1}]", "[]"))) {
+            assertThrows(SearchProblem.class, () -> EvidenceEngine.groundedPoints(json.readTree(invalid), sources));
+        }
+    }
+
+    @Test
+    void quoteCandidatesPreserveLongCompleteSentences() {
+        String sentence = "A reported finding " + "with context ".repeat(30) + "remains intact.";
+        var source = new EvidenceEngine.Source("1", "Title", sentence);
+        assertEquals(List.of(sentence), source.quotes());
+    }
+
+    @Test
     void synthesisRequiresAllowedNonemptyCitations() throws Exception {
         assertEquals(List.of("1"), EvidenceEngine.points(
             json.readTree("[{\"text\":\"Test\",\"pmids\":[\"1\"]}]"), Set.of("1")).get(0).pmids());

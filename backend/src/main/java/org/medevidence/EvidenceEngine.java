@@ -19,7 +19,10 @@ final class EvidenceEngine {
     }
     record Evidence(String pmid, String studyDesign, String finding, String limitation, String quote,
                     String population, String objective, String interpretation) {}
-    record Point(String text, List<String> pmids) {}
+    record Support(String pmid, String quote) {}
+    record Point(String text, List<String> pmids, List<Support> supportingQuotes) {
+        Point(String text, List<String> pmids) { this(text, pmids, List.of()); }
+    }
     record Review(List<Evidence> evidence, List<Point> findings, List<Point> differences, List<Point> limitations,
                   List<String> missingAbstractPmids, String question, List<Point> agreement, List<Point> conclusion,
                   List<Article> references) {}
@@ -82,28 +85,31 @@ final class EvidenceEngine {
             limitations 区分“作者明确报告的局限”和“本综述的可比性或摘要信息不足”，不得冒称为作者报告。
             conclusion 优先写明现有摘要可支持的有限结论，无法回答研究问题时直接说明证据不足。
             无法比较时留空。有结论时说明适用范围；证据不足时说明原因。使用纯文本，引用只放 pmids 字段。
-            所有章节均为相同结构的对象数组，每个对象必须同时包含 text 字符串与 pmids 字符串数组。
+            所有章节均为相同结构的对象数组，每个对象必须包含 text、pmids 和 supports。
+            supports 为 [{"pmid":"输入 PMID","quoteId":0}]，为每个引用 PMID 选择一个支持本条陈述的原文完整句索引。
+            仅引用与本条陈述直接相关的句子，禁止选择仅介绍研究目的或方法的句子来支持研究发现。
+            一条只写一个可以由引句直接支持的有限结论；找不到直接支持时删除该条，不要补写机制或扩大结论。
             PMID 必须保持字符串类型，哪怕仅含数字。不要返回纯字符串数组或单个对象。无内容的章节用 []。
-            {"findings":[{"text":"发现","pmids":["输入 PMID"]}],
-             "agreement":[{"text":"可比研究的一致性","pmids":["输入 PMID"]}],
-             "differences":[{"text":"研究间差异与可比性","pmids":["输入 PMID"]}],
-             "limitations":[{"text":"信息缺失或适用范围","pmids":["输入 PMID"]}],
-             "conclusion":[{"text":"有限结论","pmids":["输入 PMID"]}]}
+            {"findings":[{"text":"发现","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}],
+             "agreement":[{"text":"可比研究的一致性","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}],
+             "differences":[{"text":"研究间差异与可比性","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}],
+             "limitations":[{"text":"信息缺失或适用范围","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}],
+             "conclusion":[{"text":"有限结论","pmids":["输入 PMID"],"supports":[{"pmid":"输入 PMID","quoteId":0}]}]}
             """, Map.of("question", question, "evidence", synthesisEvidence(evidence, sources)));
-        var allowed = evidence.stream().map(Evidence::pmid).collect(Collectors.toSet());
-        return new Review(evidence, points(synthesis.path("findings"), allowed),
-            points(synthesis.path("differences"), allowed), points(synthesis.path("limitations"), allowed),
+        return new Review(evidence, groundedPoints(synthesis.path("findings"), sources),
+            groundedPoints(synthesis.path("differences"), sources), groundedPoints(synthesis.path("limitations"), sources),
             articles.stream().filter(a -> a.abstractText() == null).map(Article::pmid).toList(),
-            question, points(synthesis.path("agreement"), allowed), points(synthesis.path("conclusion"), allowed),
+            question, groundedPoints(synthesis.path("agreement"), sources), groundedPoints(synthesis.path("conclusion"), sources),
             List.copyOf(articles));
     }
 
-    static List<Map<String, String>> synthesisEvidence(List<Evidence> evidence, List<Source> sources) {
+    static List<Map<String, Object>> synthesisEvidence(List<Evidence> evidence, List<Source> sources) {
         var abstracts = sources.stream().collect(Collectors.toMap(Source::pmid, Source::abstractText));
-        return evidence.stream().map(item -> Map.of(
+        return evidence.stream().map(item -> Map.<String, Object>of(
             "pmid", item.pmid(), "population", item.population(), "objective", item.objective(),
             "studyDesign", item.studyDesign(), "finding", item.finding(), "limitation", item.limitation(),
-            "quote", item.quote(), "abstractText", abstracts.get(item.pmid()))).toList();
+            "quote", item.quote(), "abstractText", abstracts.get(item.pmid()),
+            "quotes", quoteCandidates(abstracts.get(item.pmid())))).toList();
     }
 
     static List<Evidence> validateEvidence(JsonNode rows, List<Source> sources) {
@@ -130,6 +136,30 @@ final class EvidenceEngine {
                 checkedText(row, "finding", 1000, allowed), checkedText(row, "limitation", 1000, allowed), quote,
                 checkedText(row, "population", 600, allowed), checkedText(row, "objective", 600, allowed),
                 checkedText(row, "interpretation", 800, allowed)));
+        }
+        return List.copyOf(result);
+    }
+
+    static List<Point> groundedPoints(JsonNode rows, List<Source> sources) {
+        var byId = sources.stream().collect(Collectors.toMap(Source::pmid, Function.identity()));
+        var parsed = points(rows, byId.keySet());
+        var result = new ArrayList<Point>();
+        for (int i = 0; i < parsed.size(); i++) {
+            Point point = parsed.get(i);
+            JsonNode supports = rows.get(i).path("supports");
+            if (!supports.isArray() || supports.size() != point.pmids().size()) throw ModelClient.invalid();
+            var remaining = new HashSet<>(point.pmids());
+            var quotes = new ArrayList<Support>();
+            for (JsonNode support : supports) {
+                String id = required(support, "pmid", 12);
+                if (!remaining.remove(id)) throw ModelClient.invalid();
+                JsonNode index = support.path("quoteId");
+                var source = byId.get(id);
+                if (!index.isIntegralNumber() || !index.canConvertToInt() || index.intValue() < 0
+                    || index.intValue() >= source.quotes().size()) throw ModelClient.invalid();
+                quotes.add(new Support(id, source.quotes().get(index.intValue())));
+            }
+            result.add(new Point(point.text(), point.pmids(), List.copyOf(quotes)));
         }
         return List.copyOf(result);
     }
@@ -172,10 +202,8 @@ final class EvidenceEngine {
         var candidates = new ArrayList<String>();
         for (String paragraph : abstractText.split("\n+")) {
             for (String sentence : paragraph.split("(?<=[.!?])\\s+")) {
-                for (int offset = 0; offset < sentence.length(); offset += 220) {
-                    String fragment = sentence.substring(offset, Math.min(offset + 220, sentence.length())).strip();
-                    if (!fragment.isEmpty()) candidates.add(fragment);
-                }
+                // Preserve complete sentences: fixed-size fragments can lose the reported result.
+                if (!sentence.isBlank()) candidates.add(sentence.strip());
             }
         }
         return List.copyOf(candidates);

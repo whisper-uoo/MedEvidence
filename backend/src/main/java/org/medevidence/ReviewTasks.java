@@ -80,7 +80,7 @@ final class ReviewTasks {
     private String fingerprint(String question, List<String> ids) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256")
-                .digest(("evidence-v3\n" + question + "\n" + String.join(",", ids)).getBytes(StandardCharsets.UTF_8));
+                .digest(("evidence-v4\n" + question + "\n" + String.join(",", ids)).getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(bytes);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);

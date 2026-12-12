@@ -773,6 +773,16 @@ function renderReview(review, topic) {
           const citationLink = evidenceIds.has(id) ? inReviewLink(`[PMID ${id}]`, 'evidence-' + id, true) : pubmed(id);
           item.append(citationLink, ' ');
         }
+        if (point.supportingQuotes?.length) {
+          const support = element('details', '', 'evidence-source');
+          support.append(element('summary', '核查本条原文依据（语义仍需人工确认）'));
+          for (const source of point.supportingQuotes) {
+            support.append(pubmed(source.pmid), element('blockquote', source.quote, 'evidence-quote'));
+          }
+          item.append(support);
+        } else {
+          item.append(element('p', '历史结果未保存逐条引句，请对照完整摘要核查。', 'note'));
+        }
         list.append(item);
       }
       group.append(list);
@@ -973,7 +983,12 @@ byId('export-review').onclick = () => {
     output.push('', '## ' + label, '');
     const points = currentReview[key] ?? [];
     if (!points.length) output.push('所选摘要未提供足够证据。');
-    for (const point of points) output.push('- ' + markdownText(point.text) + ' ' + point.pmids.map(citation).join(' · '));
+    for (const point of points) {
+      output.push('- ' + markdownText(point.text) + ' ' + point.pmids.map(citation).join(' · '));
+      for (const source of point.supportingQuotes ?? []) {
+        output.push('', '> ' + citation(source.pmid) + ' 原文依据（语义待核查）：' + markdownText(source.quote), '');
+      }
+    }
   }
   output.push('', '## 引用文献', '');
   const references = new Map((currentReview.references ?? []).map(article => [article.pmid, article]));
