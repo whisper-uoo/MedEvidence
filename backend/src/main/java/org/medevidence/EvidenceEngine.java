@@ -276,6 +276,18 @@ final class EvidenceEngine {
             if (!remaining.remove(id) || !row.path("supported").isBoolean()) throw schemaInvalid("audit_id_or_flag");
             if (!row.path("supported").booleanValue()) rejected.add(id);
         }
+        // A narrow, conservative safeguard complements the fallible model audit.
+        // Review publication type alone cannot establish a causal effect.
+        var reviewIds = draft.references().stream().filter(article -> article.publicationTypes() != null
+            && article.publicationTypes().stream().anyMatch(type -> type.equalsIgnoreCase("Review")))
+            .map(Article::pmid).collect(Collectors.toSet());
+        int causalWarnings = 0;
+        var causal = Pattern.compile("(?:会|可|能够|可以)(?:导致|引起|造成)|导致了|引起了|造成了");
+        for (Claim claim : claims) {
+            if (claim.pmids().stream().anyMatch(reviewIds::contains) && causal.matcher(claim.text()).find()) {
+                if (rejected.add(claim.id())) causalWarnings++;
+            }
+        }
         var evidence = draft.evidence().stream().map(item -> new Evidence(item.pmid(),
             auditedValue(item, "studyDesign", rejected), auditedValue(item, "finding", rejected),
             auditedValue(item, "limitation", rejected), item.quote(), auditedValue(item, "population", rejected),
@@ -291,6 +303,7 @@ final class EvidenceEngine {
         }
         long fields = rejected.stream().filter(id -> id.startsWith("e:")).count();
         var warnings = new ArrayList<String>(draft.qualityWarnings());
+        if (causalWarnings > 0) warnings.add("已按保守规则隐藏 " + causalWarnings + " 项含综述来源因果措辞的内容；这不代表对原论文因果结论的判定，请人工核查。");
         warnings.add("已执行模型摘要一致性复核；自动复核仍可能漏判，所有陈述须人工核查。");
         if (!rejected.isEmpty()) warnings.add("自动复核未通过：已隐藏 " + fields + " 个提取字段、剔除 "
             + (rejected.size() - fields) + " 条综述陈述。结果可能不完整，请核对原始摘要。");

@@ -143,6 +143,20 @@ class EvidenceEngineTest {
     }
 
     @Test
+    void reviewCausalWordingIsConservativelyHiddenEvenWhenModelApproves() {
+        var evidence = new EvidenceEngine.Evidence("1", "Review", "因素会导致结局变化", "摘要未提供", "Fixture.", "Fixture", "Fixture", "无法判断");
+        var reference = new Article("1", "Fixture", "Fixture.", List.of(), null, null, null, null, List.of("Review"));
+        var draft = new EvidenceEngine.Review(List.of(evidence), List.of(new EvidenceEngine.Point("因素会导致结局变化", List.of("1"))),
+            List.of(), List.of(), List.of(), "Fixture", List.of(), List.of(), List.of(reference));
+        var checks = json.createArrayNode();
+        for (var claim : EvidenceEngine.auditClaims(draft)) checks.addObject().put("id", claim.id()).put("supported", true);
+        var result = EvidenceEngine.applyAudit(draft, checks);
+        assertTrue(result.findings().isEmpty());
+        assertEquals("自动核查未通过，请核对原始摘要", result.evidence().get(0).finding());
+        assertTrue(result.qualityWarnings().stream().anyMatch(message -> message.contains("保守规则")));
+    }
+
+    @Test
     void synthesisRequiresAllowedNonemptyCitations() throws Exception {
         assertEquals(List.of("1"), EvidenceEngine.points(
             json.readTree("[{\"text\":\"Test\",\"pmids\":[\"1\"]}]"), Set.of("1")).get(0).pmids());
