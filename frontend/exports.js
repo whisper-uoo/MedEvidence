@@ -1,6 +1,7 @@
 export function markdownText(value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ')
-    .replace(/[\\`*_{}\[\]()#+.!|<>~-]/g, character => '\\' + character);
+    .replace(/[\\`*_{}\[\]<>|~]/g, character => '\\' + character)
+    .replace(/^(\s*)([#\-+>])/, (_, space, mark) => space + '\\' + mark);
 }
 
 export function citation(id) {

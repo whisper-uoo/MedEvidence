@@ -1,4 +1,4 @@
-const defaultApi = 'http://localhost:8080';
+const defaultApi = `${window.location.protocol}//${window.location.hostname}:8080`;
 const apiOrigin = window.MED_EVIDENCE_API_ORIGIN ?? defaultApi;
 const namespace = apiOrigin === defaultApi ? '' : ':' + encodeURIComponent(apiOrigin);
 const key = kind => 'medevidence:' + kind + ':v1' + namespace;

@@ -1,7 +1,7 @@
 import { recent, remember, clearRecent, savedArticles, changeLibrary } from './history.js';
 import { citation, downloadText, literatureBibtex, literatureMarkdown, markdownText } from './exports.js';
 
-const apiOrigin = window.MED_EVIDENCE_API_ORIGIN ?? 'http://localhost:8080';
+const apiOrigin = window.MED_EVIDENCE_API_ORIGIN ?? `${window.location.protocol}//${window.location.hostname}:8080`;
 const byId = id => document.getElementById(id);
 const form = byId('search');
 const results = byId('results');
