@@ -14,6 +14,8 @@ final class ReviewController {
     private final ReviewTasks tasks;
     private final ReviewStore store;
     private final ModelClient model;
+    @org.springframework.beans.factory.annotation.Value("${app.local-only:true}")
+    private boolean localOnly = true;
 
     ReviewController(ReviewTasks tasks, ReviewStore store, ModelClient model) {
         this.tasks = tasks;
@@ -57,6 +59,7 @@ final class ReviewController {
         return new ApiResponse("OK", "综述任务状态", store.get(id.toString()));
     }
     private void requireLocal(jakarta.servlet.http.HttpServletRequest request) {
+        if (!localOnly) return;
         try {
             if (java.net.InetAddress.getByName(request.getRemoteAddr()).isLoopbackAddress()) return;
         } catch (java.net.UnknownHostException ignored) {
