@@ -14,15 +14,74 @@
 | AI 证据综述 | 逐篇提取对象、目的、方法、发现、局限和模型解读，再生成带引用的一致性、分歧、局限和综合结论。支持多文献对比、定位到逐篇证据、查看摘要及导出 Markdown。 |
 | 任务管理 | MySQL 保存研究问题、PMID、状态、创建时间和结果，支持轮询、重复提交复用、超时及失败。 |
 
-## 本地运行
+## 快速开始
 
-需要 Java 17、Maven 3.6.3+、Python 3 和可访问 PubMed 的网络。仅使用检索时可留空模型及数据库配置。
+两种方式任选其一，推荐方式一（只需 Docker，不必在本机安装 Java、Maven 或 MySQL）。两种方式都需要能访问 PubMed 的网络。
+
+### 方式一：Docker Compose 一键启动（推荐）
+
+需要 Docker Desktop 或 Docker Engine（含 Compose v2）。
 
 ```bash
 git clone https://github.com/whisper-uoo/MedEvidence.git
 cd MedEvidence
 cp .env.example .env
-# 编辑 .env，为 NCBI_EMAIL 填写实际联系邮箱。
+```
+
+编辑 `.env` 填写模型配置；**不填模型也能启动**，此时仅文献检索可用，AI 重排与综述会提示未配置。可直接参考下面的配置（二选一，填入自己的 API Key）：
+
+```bash
+# 智谱 BigModel：GLM-4.7-Flash 长期免费，国内直连，推荐先试这个
+AI_BASE_URL='https://open.bigmodel.cn/api/paas/v4'
+AI_MODEL='glm-4.7-flash'
+AI_API_KEY='你的 Key'
+AI_TIMEOUT='60s'
+AI_ENABLE_THINKING=
+
+# 或阿里云百炼：新用户有免费额度，模型须支持 JSON 对象输出
+# AI_BASE_URL='https://dashscope.aliyuncs.com/compatible-mode/v1'
+# AI_MODEL='qwen3.8-flash'
+# AI_API_KEY='你的 Key'
+# AI_ENABLE_THINKING='false'
+```
+
+`NCBI_EMAIL` 可选（建议填写联系邮箱）。`REVIEW_DB_*` 在 Compose 方式下无需修改，Compose 会自动把后端指向内置 MySQL。
+
+然后启动：
+
+```bash
+docker compose up -d --build
+```
+
+Compose 会启动 MySQL 8（首次启动自动执行 `database/001`、`002`）、后端和 Nginx 静态前端。首次构建需要下载镜像和 Maven 依赖，通常需要几分钟；MySQL 首次初始化约 10–30 秒。打开 http://localhost:5173（或 http://127.0.0.1:5173），等首页状态提示读取完成后即可使用。
+
+启动成功的自检：
+
+```bash
+docker compose ps
+# 期望：mysql 为 healthy，backend 与 frontend 为 running / Up
+curl -s http://localhost:8080/api/capabilities
+# 配置了模型：{"code":"OK","message":"功能配置","data":{"semantic":true,"review":true}}
+# 未配置模型：semantic 与 review 为 false，检索仍可用
+```
+
+页面左侧进入「模型配置」，应看到「AI 模型服务：已配置 · 待测试」和「MySQL 数据库：连接正常」；点击「测试模型连接」成功即表示 Key 可用。
+
+常见问题：
+
+- 8080 或 5173 被占用导致启动失败：先确认端口空闲（如 `lsof -i :8080`），或修改 `docker-compose.yml` 中的 `ports` 与 `FRONTEND_ORIGIN`。前端默认访问同主机 `8080` 端口，若改了后端端口，还需在页面加载前设置 `window.MED_EVIDENCE_API_ORIGIN`。
+- 查看日志：`docker compose logs -f backend`；停止：`docker compose down`；清空数据库重来：`docker compose down -v`。
+- 所有宿主机端口只发布在 `127.0.0.1`（8080、5173）；容器内后端以 `SERVER_ADDRESS=0.0.0.0`、`APP_LOCAL_ONLY=false` 运行以接受端口映射流量，仅适用于本机单用户演示，不要改成公网可访问。
+
+### 方式二：本机手工启动（不使用 Docker）
+
+需要 Java 17、Maven 3.6.3+、Python 3 和可访问 PubMed 的网络；使用 AI 综述还需本机 MySQL 8.x（见下文「初始化 MySQL」）。仅使用检索时可留空模型及数据库配置。以下命令为 bash 语法，Windows 建议使用方式一或 WSL / Git Bash。
+
+```bash
+git clone https://github.com/whisper-uoo/MedEvidence.git
+cd MedEvidence
+cp .env.example .env
+# 编辑 .env：为 NCBI_EMAIL 填写实际联系邮箱；需要 AI 时填写 AI_*（示例见方式一）
 set -a
 source .env
 set +a
@@ -38,16 +97,6 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 打开 http://localhost:5173（或 http://127.0.0.1:5173）。点击示例「睡眠不足是否影响大学生记忆能力」，提交检索，查看实际英文检索式。选择年份或文献类型后应用条件。配置 AI 后，可点击「AI 重排序」，或者勾选文章后点击「生成证据综述」。
 
 前端默认按当前页面的主机名访问同主机的 `8080` 端口，因此用 `localhost` 或 `127.0.0.1` 打开都可以；如需指向其他后端地址，可在页面加载前设置 `window.MED_EVIDENCE_API_ORIGIN`。
-
-### Docker Compose 一键启动（可选）
-
-需要 Docker Desktop 或 Docker Engine（含 Compose v2）。在仓库根目录复制 `.env.example` 为 `.env`，按需填写 `AI_*`（以及可选的 `NCBI_EMAIL`），然后：
-
-```bash
-docker compose up -d --build
-```
-
-Compose 会启动 MySQL 8（首次启动自动执行 `database/001`、`002`）、后端和 Nginx 静态前端，打开 http://localhost:5173 即可。所有宿主机端口只发布在 `127.0.0.1`（8080、5173）；容器内后端以 `SERVER_ADDRESS=0.0.0.0`、`APP_LOCAL_ONLY=false` 运行以接受端口映射流量，仅适用于本机单用户演示，不要改成公网可访问。首次构建需要下载镜像和 Maven 依赖。
 
 ### 工作台导航
 
@@ -66,7 +115,7 @@ Compose 会启动 MySQL 8（首次启动自动执行 `database/001`、`002`）�
 | `NCBI_EMAIL`、`NCBI_API_KEY` | NCBI 联系邮箱、可选的 API Key。单实例请求间隔至少 350 ms。 |
 | `PUBMED_TIMEOUT` | 上游超时，默认 8 秒。 |
 | `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY` | OpenAI 兼容服务，例如 `https://api.openai.com/v1`。模型须支持 Chat Completions JSON Object 模式及 temperature 参数。 |
-| `AI_TIMEOUT`、`AI_RERANK_LIMIT` | 单次模型调用默认 25 秒。每次重排默认向模型提交 BM25 前 20 篇，可设为 1–50。 |
+| `AI_TIMEOUT`、`AI_RERANK_LIMIT` | 单次模型调用默认 25 秒（`.env.example` 预设为 `60s`，便于响应较慢的免费模型）。每次重排默认向模型提交 BM25 前 20 篇，可设为 1–50。 |
 | `REVIEW_DB_URL`、`REVIEW_DB_USER`、`REVIEW_DB_PASSWORD` | MySQL JDBC 连接及业务账号。 |
 | `FRONTEND_ORIGIN` | 允许的前端 CORS origin，默认 `http://localhost:5173,http://127.0.0.1:5173`（逗号分隔）。前端默认按当前页面主机名访问同主机的 8080 端口，也可用 `window.MED_EVIDENCE_API_ORIGIN` 覆盖。 |
 | `SERVER_ADDRESS` | 后端监听地址，默认 `127.0.0.1`（仅本机）。Docker Compose 中设为 `0.0.0.0`。 |
@@ -147,7 +196,7 @@ mvn -f backend/pom.xml verify
 node --input-type=module --check < frontend/search.js
 ```
 
-自动化测试使用本机模拟 PubMed 和模型返回，执行时需要绑定回环端口。前端沿用原生 JavaScript，无需打包，可用 `for file in frontend/*.js; do node --input-type=module --check < "$file" || exit; done` 检查全部模块。
+自动化测试使用本机模拟 PubMed 和模型返回，执行时需要绑定回环端口；以上命令需要本机已安装 Java 17 与 Maven，使用方式一的读者无需执行。前端沿用原生 JavaScript，无需打包，可用 `for file in frontend/*.js; do node --input-type=module --check < "$file" || exit; done` 检查全部模块。
 
 ### 设计与实现说明
 
