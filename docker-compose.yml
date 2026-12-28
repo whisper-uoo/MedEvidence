@@ -1,0 +1,48 @@
+services:
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-medevidence_root}
+      MYSQL_DATABASE: medevidence
+      MYSQL_USER: medevidence
+      MYSQL_PASSWORD: ${REVIEW_DB_PASSWORD:-medevidence_local}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    build: ./backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      # Host ports below are published on 127.0.0.1 only, so the single-user demo stays local to this machine.
+      APP_LOCAL_ONLY: "false"
+      REVIEW_DB_URL: jdbc:mysql://mysql:3306/medevidence
+      REVIEW_DB_USER: medevidence
+      REVIEW_DB_PASSWORD: ${REVIEW_DB_PASSWORD:-medevidence_local}
+      FRONTEND_ORIGIN: http://localhost:5173,http://127.0.0.1:5173
+      NCBI_EMAIL: ${NCBI_EMAIL:-}
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_TIMEOUT: ${AI_TIMEOUT:-60s}
+      AI_RERANK_LIMIT: ${AI_RERANK_LIMIT:-20}
+      AI_ENABLE_THINKING: ${AI_ENABLE_THINKING:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:5173:80"
+
+volumes:
+  mysql-data:

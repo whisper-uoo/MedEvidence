@@ -35,7 +35,19 @@ mvn -f backend/pom.xml spring-boot:run
 python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 ```
 
-打开 http://localhost:5173。点击示例「睡眠不足是否影响大学生记忆能力」，提交检索，查看实际英文检索式。选择年份或文献类型后应用条件。配置 AI 后，可点击「AI 重排序」，或者勾选文章后点击「生成证据综述」。
+打开 http://localhost:5173（或 http://127.0.0.1:5173）。点击示例「睡眠不足是否影响大学生记忆能力」，提交检索，查看实际英文检索式。选择年份或文献类型后应用条件。配置 AI 后，可点击「AI 重排序」，或者勾选文章后点击「生成证据综述」。
+
+前端默认按当前页面的主机名访问同主机的 `8080` 端口，因此用 `localhost` 或 `127.0.0.1` 打开都可以；如需指向其他后端地址，可在页面加载前设置 `window.MED_EVIDENCE_API_ORIGIN`。
+
+### Docker Compose 一键启动（可选）
+
+需要 Docker Desktop 或 Docker Engine（含 Compose v2）。在仓库根目录复制 `.env.example` 为 `.env`，按需填写 `AI_*`（以及可选的 `NCBI_EMAIL`），然后：
+
+```bash
+docker compose up -d --build
+```
+
+Compose 会启动 MySQL 8（首次启动自动执行 `database/001`、`002`）、后端和 Nginx 静态前端，打开 http://localhost:5173 即可。所有宿主机端口只发布在 `127.0.0.1`（8080、5173）；容器内后端以 `SERVER_ADDRESS=0.0.0.0`、`APP_LOCAL_ONLY=false` 运行以接受端口映射流量，仅适用于本机单用户演示，不要改成公网可访问。首次构建需要下载镜像和 Maven 依赖。
 
 ### 工作台导航
 
@@ -56,7 +68,9 @@ python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
 | `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY` | OpenAI 兼容服务，例如 `https://api.openai.com/v1`。模型须支持 Chat Completions JSON Object 模式及 temperature 参数。 |
 | `AI_TIMEOUT`、`AI_RERANK_LIMIT` | 单次模型调用默认 25 秒。每次重排默认向模型提交 BM25 前 20 篇，可设为 1–50。 |
 | `REVIEW_DB_URL`、`REVIEW_DB_USER`、`REVIEW_DB_PASSWORD` | MySQL JDBC 连接及业务账号。 |
-| `FRONTEND_ORIGIN` | 前端 CORS origin，默认 `http://localhost:5173`。分开部署时同时调整前端 `search.js` 的 API origin。 |
+| `FRONTEND_ORIGIN` | 允许的前端 CORS origin，默认 `http://localhost:5173,http://127.0.0.1:5173`（逗号分隔）。前端默认按当前页面主机名访问同主机的 8080 端口，也可用 `window.MED_EVIDENCE_API_ORIGIN` 覆盖。 |
+| `SERVER_ADDRESS` | 后端监听地址，默认 `127.0.0.1`（仅本机）。Docker Compose 中设为 `0.0.0.0`。 |
+| `APP_LOCAL_ONLY` | 默认 `true`：综述任务与模型诊断接口只接受回环地址请求。Docker Compose 因宿主机端口仅绑定 `127.0.0.1`，将其设为 `false`。 |
 
 模型会收到用户的研究问题和公开文献标题及摘要。请勿输入患者身份或其他敏感资料。实际密钥不得提交到仓库。
 
@@ -93,7 +107,7 @@ mysql -u root -p medevidence < database/002_review_inputs.sql
 
 ## HTTP API
 
-响应结构为 `{code, message, data}`，错误响应的 `data` 为 `null`。
+响应结构为 `{code, message, data}`，错误响应的 `data` 为 `null`；未知路径（404）、不支持的请求方法（405）和非 JSON 请求体（415）同样返回该结构。
 
 ```bash
 curl -fsS http://localhost:8080/api/capabilities
@@ -119,6 +133,8 @@ curl -fsS "http://localhost:8080/api/reviews/${TASK_ID}"
 
 `TASK_ID` 为提交时的 `data.id`。状态为 `PENDING`、`RUNNING`、`SUCCESS`、`FAILED` 或 `TIMED_OUT`。相同问题和 PMID 集合复用进行中或已成功任务。每次综述最多发起三次模型调用（提取、综合、摘要一致性复核），不自动重试模型请求。调用共享任务剩余时间预算；队列等待也计入任务时限。任务超出 150 秒后在查询或提交时标记超时，重启前未完成的任务同样按截止时间处理。
 
+综述任务由单个后台线程串行执行，等待队列容量为 2：已有 3 个未完成任务时，第 4 个新任务会立即返回 503 `REVIEW_BUSY`，并在数据库中记为 `FAILED / REVIEW_BUSY`。
+
 ## 项目结构与验证
 
 - `backend/`：Java 17、Spring Boot 3.5 REST API。独立封装 PubMed、模型、BM25 与任务存储。
@@ -132,6 +148,10 @@ node --input-type=module --check < frontend/search.js
 ```
 
 自动化测试使用本机模拟 PubMed 和模型返回，执行时需要绑定回环端口。前端沿用原生 JavaScript，无需打包，可用 `for file in frontend/*.js; do node --input-type=module --check < "$file" || exit; done` 检查全部模块。
+
+### 设计与实现说明
+
+前端界面、交互与样式由项目自行设计实现（原生 HTML/CSS/JavaScript，无第三方 UI 框架）；PubMed 检索与解析、BM25、中文术语映射、模型调用、综述引用与复核校验、任务存储、测试与文档均为项目自身实现。字体 Inter、JetBrains Mono 使用 SIL Open Font License 1.1，许可文件位于 `frontend/assets/fonts/`。
 
 ### 验收边界
 
@@ -148,7 +168,7 @@ node --input-type=module --check < frontend/search.js
 
 - PubMed ESearch 最多可翻阅前 10,000 篇。BM25 对标题加权，分数仅在当前候选页内可比较。BM25 和 AI 评分都用于排序，无法衡量概率、证据质量或消除漏召回。中文映射词表有限，请核对检索式。 [NCBI E-utilities 参数文档](https://www.ncbi.nlm.nih.gov/sites/books/NBK25499/)
 - AI 内容基于摘要，长摘要的模型输入可能被截短。结果标记缺摘要来源，并校验 PMID 与原文引句。人工仍需检查陈述是否受引用支持，尤其是因果和证据强度。AI 结果未经人工专家审核，仅用于科研信息辅助，不用于个体诊断或治疗决策。
-- 综述采用本机单用户模式，后端默认绑定回环地址，任务接口拒绝非回环请求。请勿通过公共反向代理转发这些任务接口。源码采用 MIT 许可证。自托管的 [Inter 字体](https://github.com/rsms/inter)和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 使用 SIL Open Font License 1.1，许可文件位于 `frontend/assets/fonts/`。PubMed 摘要和文献内容遵循来源条款。 [NCBI 使用政策与摘要版权](https://www.ncbi.nlm.nih.gov/home/about/policies/)
+- 综述采用本机单用户模式，后端默认绑定回环地址，任务接口拒绝非回环请求（`APP_LOCAL_ONLY=true`）。Docker Compose 仅把宿主机端口发布在 `127.0.0.1`，并在容器内关闭该检查；请勿通过公共反向代理转发这些任务接口。源码采用 MIT 许可证。自托管的 [Inter 字体](https://github.com/rsms/inter)和 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 使用 SIL Open Font License 1.1，许可文件位于 `frontend/assets/fonts/`。PubMed 摘要和文献内容遵循来源条款。 [NCBI 使用政策与摘要版权](https://www.ncbi.nlm.nih.gov/home/about/policies/)
 
 ### 2026-11-18 百炼真实调用记录
 
@@ -164,7 +184,7 @@ node --input-type=module --check < frontend/search.js
 
 2026-11-18 的后续真实任务 `ccd50ed4-1dce-4413-a794-d62ee52cb31d` 返回 SUCCESS，提取输入 2178 / 输出 802 Token，综合输入 1825 / 输出 775 Token，共 5580 Token。这是上述 4071 Token 任务之外的后续验证；排查期间另有失败请求，不代表全部费用。引用通过 PMID 和引句校验，但最终结论仍包含摘要未明确支持的“处理负荷增加或效率减弱”等推断，部分引句片段支持力度不足，必须人工核查，不能视为医学内容全面验收通过。
 
-真实并发查询曾触发 MySQL 1213 死锁。任务连接改用 READ COMMITTED；任务启动的单条自动提交 UPDATE 仅对 1213 最多尝试三次，不重试模型请求。2026-12-10 执行后端 `verify`：22 项测试通过，构建成功；该自动化测试结果不代表死锁已通过真实高并发压力验证，也不代表当天重新完成了真实模型或全站验收。
+真实并发查询曾触发 MySQL 1213 死锁。任务连接改用 READ COMMITTED；任务启动的单条自动提交 UPDATE 仅对 1213 最多尝试三次，不重试模型请求。2026-12-10 执行后端 `verify`：22 项测试通过（后续补充至 31 项），构建成功；该自动化测试结果不代表死锁已通过真实高并发压力验证，也不代表当天重新完成了真实模型或全站验收。
 
 ### 可选真实 MySQL 集成测试
 
@@ -183,3 +203,7 @@ node --input-type=module --check < frontend/search.js
 ### 2026-12-12—13 完整验收记录
 
 [真实环境验收报告](docs/acceptance-2026-12-13.md) 记录独立克隆、31 项测试（含真实 MySQL）、真实模型 Token、应用重启读回及浏览器操作。运行链路通过，AI 语义核查仍有漏判，不能将本报告理解为医学准确性全面通过。
+
+### 2026-12-27 隔离环境复测与交付修订
+
+在隔离 Docker 环境中用 MySQL 8.4.13 复测：`001`、`002` 迁移成功，`mvn verify` 31 项全部通过（含 2 项真实 MySQL 集成测试）；真实 PubMed 检索、仅检索模式（无模型/数据库）、本地模拟模型驱动的重排与三阶段综述、重复提交复用、非法模型输出落库、回环限制与 CORS、前端 9 个路由、导出与 390px 布局均通过。同轮补充了 Docker Compose 启动、`127.0.0.1` 访问支持、统一 404/405/415 错误结构、中文术语表扩充（约 30 个词扩充到约 100 个）与导出转义修正。真实大模型输出质量不在本轮验证范围内。
